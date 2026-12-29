@@ -1,0 +1,47 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: faycalbaklouti <133955468+faycalbaklouti@users.noreply.github.com>
+Date: Mon, 28 Dec 2026 23:56:22 +0000
+Subject: [PATCH] kern/xen: Connect only to xvda
+
+Qubes OS attaches the qube's own disk as xvda, and block devices
+assigned from other qubes start at xvdi. GRUB registered every disk under
+device/vbd, so "search" probed the filesystems of all of them, and a
+/boot/grub/grub.cfg or /boot/xen/pvboot-x86_64.elf on an assigned device
+could be booted instead of the one on xvda.
+
+Skip every virtual disk except xvda (device ID 51712) when enumerating
+disks. GRUB then never grants pages to the backend domain of the other
+disks or reads from them, and its disk iteration only sees xvda.
+---
+ grub-core/disk/xen/xendisk.c | 11 +++++++++++
+ 1 file changed, 11 insertions(+)
+
+diff --git a/grub-core/disk/xen/xendisk.c b/grub-core/disk/xen/xendisk.c
+index 496f1ea..c170c48 100644
+--- a/grub-core/disk/xen/xendisk.c
++++ b/grub-core/disk/xen/xendisk.c
+@@ -50,6 +50,12 @@ static struct virtdisk *virtdisks;
+ static grub_size_t vdiskcnt;
+ struct virtdisk *compat_head;
+ 
++/* Qubes OS always attaches the qube's own disk as xvda (device ID
++   (202 << 8) | 0).  Every other virtual disk may come from a less trusted
++   backend domain (for example block devices assigned from sys-usb start at
++   xvdi), so do not connect to it or read from it.  */
++#define QUBES_XVDA_HANDLE 51712
++
+ static int
+ grub_virtdisk_iterate (grub_disk_dev_iterate_hook_t hook, void *hook_data,
+ 		       grub_disk_pull_t pull)
+@@ -286,6 +292,11 @@ fill (const char *dir, void *data)
+       grub_errno = 0;
+       return 0;
+     }
++  if (virtdisks[vdiskcnt].handle != QUBES_XVDA_HANDLE)
++    {
++      grub_dprintf ("xen", "ignoring virtual disk %s\n", dir);
++      return 0;
++    }
+   virtdisks[vdiskcnt].fullname = 0;
+   virtdisks[vdiskcnt].backend_dir = 0;
+ 
